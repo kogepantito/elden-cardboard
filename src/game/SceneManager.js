@@ -23,11 +23,9 @@ function createPropCutoutTexture(type) {
   c.width = 160;
   c.height = 200;
   const ctx = c.getContext('2d');
-
   ctx.clearRect(0, 0, c.width, c.height);
 
   if (type === 'gravestone') {
-    // White paper cutout border
     ctx.fillStyle = '#f6f1e4';
     ctx.beginPath();
     ctx.moveTo(28, 194);
@@ -37,7 +35,6 @@ function createPropCutoutTexture(type) {
     ctx.closePath();
     ctx.fill();
 
-    // Inner corrugated kraft gravestone
     ctx.fillStyle = '#8b6a49';
     ctx.beginPath();
     ctx.moveTo(40, 188);
@@ -47,7 +44,6 @@ function createPropCutoutTexture(type) {
     ctx.closePath();
     ctx.fill();
 
-    // Ink shading & cracks
     ctx.strokeStyle = '#2c1e12';
     ctx.lineWidth = 3.5;
     ctx.stroke();
@@ -60,7 +56,6 @@ function createPropCutoutTexture(type) {
       ctx.lineTo(112, y);
       ctx.stroke();
     }
-    // Cross rune
     ctx.strokeStyle = '#24160b';
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -69,8 +64,22 @@ function createPropCutoutTexture(type) {
     ctx.moveTo(62, 85);
     ctx.lineTo(98, 85);
     ctx.stroke();
+  } else if (type === 'pillar') {
+    ctx.fillStyle = '#f6f1e4';
+    ctx.fillRect(28, 22, 104, 172);
+    ctx.fillStyle = '#997753';
+    ctx.fillRect(40, 34, 80, 154);
+    ctx.strokeStyle = '#2a1c10';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(40, 34, 80, 154);
+    ctx.fillStyle = '#b4926c';
+    ctx.fillRect(34, 30, 92, 24);
+    ctx.strokeRect(34, 30, 92, 24);
+    ctx.beginPath();
+    ctx.moveTo(64, 54); ctx.lineTo(64, 188);
+    ctx.moveTo(96, 54); ctx.lineTo(96, 188);
+    ctx.stroke();
   } else {
-    // Torn paper grass tuft with white border
     const drawTuft = (expand, fill) => {
       ctx.fillStyle = fill;
       ctx.beginPath();
@@ -99,28 +108,38 @@ function createPropCutoutTexture(type) {
 export class SceneManager {
   constructor(canvas) {
     this.canvas = canvas;
-    this.arenaRadius = 11.6;
+    // 4x larger field area (radius 27 vs original 13.4 -> 4.06x area!)
+    this.fieldRadius = 25.0;
+    this.boardRadius = 27.0;
+
+    // Boss sanctuary centered in front of the towering Erdtree at the north edge
+    this.bossCenter = new THREE.Vector3(0, 0, -13.5);
+    this.bossArenaRadius = 11.5;
+    this.portalPosition = new THREE.Vector3(0, 0, -18.5);
+    this.portalTriggerRadius = 3.4;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x1f1710);
-    this.scene.fog = new THREE.FogExp2(0x211810, 0.022);
+    this.scene.fog = new THREE.FogExp2(0x211810, 0.014);
 
     this.camera = new THREE.PerspectiveCamera(
-      42,
+      44,
       window.innerWidth / window.innerHeight,
       0.1,
-      120
+      150
     );
-    this.camera.position.set(0, 6.8, 14.5);
-    this.cameraTarget = new THREE.Vector3(0, 1.5, 0);
-    this.cameraLookAt = new THREE.Vector3(0, 1.5, 0);
+    this.camera.position.set(0, 7.6, 22);
+    this.cameraTarget = new THREE.Vector3(0, 7.6, 22);
+    this.cameraLookAt = new THREE.Vector3(0, 1.5, 8);
+
+    const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) || window.innerWidth < 860;
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: !isMobile,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -133,40 +152,49 @@ export class SceneManager {
     this.erdtreeGroup = null;
     this.erdtreeGlow = null;
     this.erdtreeLight = null;
+    this.dirLight = null;
+    this.rimLight = null;
     this.goldenEmbers = [];
 
-    this._setupLights();
+    // Erdtree Boss Portal Gate visual group
+    this.portalGroup = null;
+    this.portalRing = null;
+    this.portalBeam = null;
+    this.bossBoundaryRing = null;
+    this.portalUnlocked = false;
+
+    this._setupLights(isMobile);
     this._setupResize();
   }
 
-  _setupLights() {
-    // Soft warm tabletop ambient hemisphere
-    const hemi = new THREE.HemisphereLight(0xffe7b8, 0x3b2a1c, 0.92);
+  _setupLights(isMobile) {
+    const hemi = new THREE.HemisphereLight(0xffe7b8, 0x3b2a1c, 0.96);
     this.scene.add(hemi);
 
-    // Main directional theatrical spotlight casting sharp cardboard shadows
-    const dir = new THREE.DirectionalLight(0xfff1d2, 1.65);
-    dir.position.set(8, 16, 10);
+    const dir = new THREE.DirectionalLight(0xfff1d2, 1.6);
+    dir.position.set(14, 24, 16);
     dir.castShadow = true;
-    dir.shadow.mapSize.width = 2048;
-    dir.shadow.mapSize.height = 2048;
+    const shadowSize = isMobile ? 1024 : 2048;
+    dir.shadow.mapSize.width = shadowSize;
+    dir.shadow.mapSize.height = shadowSize;
     dir.shadow.camera.near = 2;
-    dir.shadow.camera.far = 42;
-    const d = 15;
+    dir.shadow.camera.far = 75;
+    const d = 29;
     dir.shadow.camera.left = -d;
     dir.shadow.camera.right = d;
     dir.shadow.camera.top = d;
     dir.shadow.camera.bottom = -d;
     dir.shadow.bias = -0.0005;
     this.scene.add(dir);
+    this.dirLight = dir;
 
-    // Golden rim backlight from the Erdtree behind the arena
-    const rim = new THREE.DirectionalLight(0xffbe4a, 0.95);
-    rim.position.set(0, 10, -16);
+    const rim = new THREE.DirectionalLight(0xffbe4a, 0.98);
+    rim.position.set(0, 14, -28);
     this.scene.add(rim);
+    this.rimLight = rim;
 
-    this.erdtreeLight = new THREE.PointLight(0xffc957, 4.5, 40, 1.3);
-    this.erdtreeLight.position.set(0, 9.5, -14.5);
+    this.erdtreeLight = new THREE.PointLight(0xffc957, 6.0, 56, 1.2);
+    this.erdtreeLight.position.set(0, 12, -25);
     this.scene.add(this.erdtreeLight);
   }
 
@@ -178,12 +206,39 @@ export class SceneManager {
     });
   }
 
+  applyStageTheme(stageCfg) {
+    this.scene.background.setHex(stageCfg.skyBg);
+    this.scene.fog.color.setHex(stageCfg.fogColor);
+    if (this.dirLight) this.dirLight.color.setHex(stageCfg.sunColor);
+    if (this.rimLight) this.rimLight.color.setHex(stageCfg.rimColor);
+  }
+
+  setPortalUnlocked(unlocked) {
+    this.portalUnlocked = unlocked;
+    if (this.portalBeam) this.portalBeam.visible = unlocked;
+    if (this.portalRing) {
+      this.portalRing.material.color.setHex(unlocked ? 0xffe066 : 0x7c6038);
+      this.portalRing.material.opacity = unlocked ? 0.92 : 0.35;
+    }
+  }
+
+  setBossModeVisual(isBossPhase) {
+    if (this.bossBoundaryRing) {
+      this.bossBoundaryRing.visible = isBossPhase;
+    }
+    if (this.portalBeam) {
+      this.portalBeam.visible = !isBossPhase && this.portalUnlocked;
+    }
+  }
+
   buildStage(groundTexture, erdtreeProcessed) {
-    // 1. Circular kraft cardboard boss arena board (mapped 1:1 to our hand-drawn rune circle!)
-    const boardRadius = 13.4;
-    const boardThickness = 0.55;
+    const boardRadius = this.boardRadius;
+    const boardThickness = 0.72;
 
     groundTexture.colorSpace = THREE.SRGBColorSpace;
+    groundTexture.wrapS = THREE.RepeatWrapping;
+    groundTexture.wrapT = THREE.RepeatWrapping;
+    groundTexture.repeat.set(2, 2);
     groundTexture.anisotropy = 8;
 
     const topMat = new THREE.MeshStandardMaterial({
@@ -197,14 +252,15 @@ export class SceneManager {
       roughness: 0.98,
     });
 
-    const arenaGeo = new THREE.CylinderGeometry(boardRadius, boardRadius + 0.18, boardThickness, 64);
+    // Main 4x larger kraft cardboard field disc
+    const arenaGeo = new THREE.CylinderGeometry(boardRadius, boardRadius + 0.25, boardThickness, 72);
     const arenaMesh = new THREE.Mesh(arenaGeo, [sideMat, topMat, sideMat]);
     arenaMesh.position.y = -boardThickness * 0.5;
     arenaMesh.receiveShadow = true;
     this.scene.add(arenaMesh);
 
-    // Subtle white paper cut-rim ring around the arena edge
-    const rimGeo = new THREE.RingGeometry(boardRadius - 0.14, boardRadius + 0.04, 64);
+    // Outer white paper-cut rim
+    const rimGeo = new THREE.RingGeometry(boardRadius - 0.18, boardRadius + 0.08, 72);
     const rimMat = new THREE.MeshBasicMaterial({
       color: 0xf4ecdc,
       side: THREE.DoubleSide,
@@ -213,13 +269,30 @@ export class SceneManager {
     });
     const rimMesh = new THREE.Mesh(rimGeo, rimMat);
     rimMesh.rotation.x = -Math.PI / 2;
-    rimMesh.position.y = 0.015;
+    rimMesh.position.y = 0.02;
     this.scene.add(rimMesh);
 
-    // Outer tabletop kraft desk surface beneath the raised arena board
-    const tableGeo = new THREE.PlaneGeometry(110, 110);
+    // Golden guidance road strips leading north toward the Erdtree Gate
+    const roadMat = new THREE.MeshBasicMaterial({
+      color: 0xeac25e,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    for (let z = 12; z >= -14; z -= 4.2) {
+      const chevronGeo = new THREE.RingGeometry(0.45, 0.75, 3);
+      const chev = new THREE.Mesh(chevronGeo, roadMat);
+      chev.rotation.x = -Math.PI / 2;
+      chev.rotation.z = Math.PI / 2;
+      chev.position.set(0, 0.03, z);
+      this.scene.add(chev);
+    }
+
+    // Tabletop desk plane underneath
+    const tableGeo = new THREE.PlaneGeometry(180, 180);
     const tableMat = new THREE.MeshStandardMaterial({
-      color: 0x261a11,
+      color: 0x241810,
       roughness: 0.98,
     });
     const table = new THREE.Mesh(tableGeo, tableMat);
@@ -228,22 +301,20 @@ export class SceneManager {
     table.receiveShadow = true;
     this.scene.add(table);
 
-    // 2. Distant Towering Glowing Cardboard Erdtree
+    // Towering Distant Glowing Cardboard Erdtree at North edge
     const erdtreeStandee = createCardboardStandee(erdtreeProcessed, {
-      height: 19.5,
-      thickness: 0.24,
+      height: 25.0,
+      thickness: 0.3,
       includeBase: false,
       emissiveColor: 0xffb838,
-      emissiveIntensity: 0.36,
+      emissiveIntensity: 0.38,
       castShadow: false,
       receiveShadow: false,
     });
-
     this.erdtreeGroup = erdtreeStandee.group;
-    this.erdtreeGroup.position.set(0, -0.55, -18.5);
+    this.erdtreeGroup.position.set(0, -0.5, -28.5);
     this.scene.add(this.erdtreeGroup);
 
-    // Radiant golden aura behind the Erdtree
     const glowTex = createSoftGlowTexture(
       'rgba(255, 240, 168, 0.95)',
       'rgba(255, 178, 52, 0.42)'
@@ -253,60 +324,107 @@ export class SceneManager {
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      opacity: 0.88,
+      opacity: 0.9,
     });
     this.erdtreeGlow = new THREE.Sprite(glowMat);
-    this.erdtreeGlow.position.set(0, 10.6, -19.8);
-    this.erdtreeGlow.scale.set(27, 25, 1);
+    this.erdtreeGlow.position.set(0, 13.5, -30.2);
+    this.erdtreeGlow.scale.set(36, 33, 1);
     this.scene.add(this.erdtreeGlow);
 
-    // Secondary soft horizon golden haze behind arena
-    const hazeMat = new THREE.SpriteMaterial({
-      map: glowTex,
+    // Erdtree Boss Portal Gate (at north edge in front of Erdtree)
+    this.portalGroup = new THREE.Group();
+    this.portalGroup.position.copy(this.portalPosition);
+
+    const pRingGeo = new THREE.RingGeometry(2.3, 3.05, 48);
+    const pRingMat = new THREE.MeshBasicMaterial({
+      color: 0x7c6038,
       transparent: true,
+      opacity: 0.35,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.portalRing = new THREE.Mesh(pRingGeo, pRingMat);
+    this.portalRing.rotation.x = -Math.PI / 2;
+    this.portalRing.position.y = 0.05;
+    this.portalGroup.add(this.portalRing);
+
+    const beamGeo = new THREE.CylinderGeometry(2.2, 2.7, 13, 24, 1, true);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xffdc72,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
-      opacity: 0.38,
     });
-    const haze = new THREE.Sprite(hazeMat);
-    haze.position.set(0, 4.2, -16.2);
-    haze.scale.set(34, 14, 1);
-    this.scene.add(haze);
+    this.portalBeam = new THREE.Mesh(beamGeo, beamMat);
+    this.portalBeam.position.y = 6.5;
+    this.portalBeam.visible = false;
+    this.portalGroup.add(this.portalBeam);
+    this.scene.add(this.portalGroup);
 
-    // 3. Peripheral Cardboard Diorama Props (gravestones & torn grass tufts around the rim)
+    // Boss Battle Golden Ring Boundary (visible during Boss phase)
+    const bRingGeo = new THREE.RingGeometry(this.bossArenaRadius - 0.22, this.bossArenaRadius + 0.12, 64);
+    const bRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffc852,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.bossBoundaryRing = new THREE.Mesh(bRingGeo, bRingMat);
+    this.bossBoundaryRing.rotation.x = -Math.PI / 2;
+    this.bossBoundaryRing.position.set(this.bossCenter.x, 0.06, this.bossCenter.z);
+    this.bossBoundaryRing.visible = false;
+    this.scene.add(this.bossBoundaryRing);
+
     this._addDioramaProps();
-
-    // 4. Floating Golden Erdtree Paper Confetti / Embers
     this._addGoldenEmbers();
   }
 
   _addDioramaProps() {
     const graveTex = createPropCutoutTexture('gravestone');
+    const pillarTex = createPropCutoutTexture('pillar');
     const grassTex = createPropCutoutTexture('grass');
 
     const props = [
-      { type: 'gravestone', x: -11.4, z: -5.4, h: 2.35, rot: 0.25 },
-      { type: 'gravestone', x: 11.2, z: -5.8, h: 2.55, rot: -0.28 },
-      { type: 'gravestone', x: -9.5, z: -8.8, h: 1.9, rot: 0.18 },
-      { type: 'gravestone', x: 9.8, z: -8.6, h: 2.1, rot: -0.2 },
-      { type: 'gravestone', x: -12.1, z: 2.8, h: 1.85, rot: 0.35 },
-      { type: 'gravestone', x: 12.0, z: 3.1, h: 1.95, rot: -0.32 },
-      { type: 'grass', x: -10.5, z: -4.4, h: 1.05, rot: 0.1 },
-      { type: 'grass', x: 10.4, z: -4.8, h: 1.15, rot: -0.1 },
-      { type: 'grass', x: -8.2, z: -9.5, h: 1.0, rot: 0.08 },
-      { type: 'grass', x: 8.4, z: -9.2, h: 1.1, rot: -0.12 },
-      { type: 'grass', x: -11.6, z: 1.8, h: 0.95, rot: 0.2 },
-      { type: 'grass', x: 11.5, z: 2.0, h: 1.05, rot: -0.2 },
+      // Outer rim ruins & gravestones around the 4x map
+      { type: 'pillar', x: -16, z: -18, h: 4.2, rot: 0.2 },
+      { type: 'pillar', x: 16, z: -18, h: 4.4, rot: -0.22 },
+      { type: 'pillar', x: -21, z: -4, h: 3.9, rot: 0.3 },
+      { type: 'pillar', x: 21, z: -3, h: 4.1, rot: -0.28 },
+      { type: 'pillar', x: -17, z: 14, h: 3.6, rot: 0.18 },
+      { type: 'pillar', x: 17, z: 14, h: 3.7, rot: -0.16 },
+      // Mid-field cardboard gravestones for depth & landmark orientation
+      { type: 'gravestone', x: -11, z: 5, h: 2.3, rot: 0.2 },
+      { type: 'gravestone', x: 12, z: 6, h: 2.5, rot: -0.2 },
+      { type: 'gravestone', x: -13, z: -9, h: 2.1, rot: 0.15 },
+      { type: 'gravestone', x: 13, z: -9, h: 2.2, rot: -0.15 },
+      { type: 'gravestone', x: -7, z: 18, h: 2.0, rot: 0.12 },
+      { type: 'gravestone', x: 8, z: 17, h: 2.1, rot: -0.14 },
+      { type: 'gravestone', x: -22, z: 7, h: 2.4, rot: 0.35 },
+      { type: 'gravestone', x: 22, z: 6, h: 2.4, rot: -0.35 },
+      // Torn paper grass tufts scattered across field
+      { type: 'grass', x: -9.5, z: 5.5, h: 1.1, rot: 0.1 },
+      { type: 'grass', x: 10.6, z: 6.4, h: 1.15, rot: -0.1 },
+      { type: 'grass', x: -12, z: -7.8, h: 1.05, rot: 0.15 },
+      { type: 'grass', x: 11.8, z: -8.2, h: 1.1, rot: -0.15 },
+      { type: 'grass', x: -4.5, z: 10.2, h: 0.95, rot: 0.08 },
+      { type: 'grass', x: 5.2, z: 9.8, h: 1.0, rot: -0.1 },
+      { type: 'grass', x: -17, z: 2, h: 1.2, rot: 0.2 },
+      { type: 'grass', x: 17.5, z: 1.5, h: 1.15, rot: -0.2 },
+      { type: 'grass', x: -8.5, z: -17.5, h: 1.15, rot: 0.15 },
+      { type: 'grass', x: 8.5, z: -17.5, h: 1.15, rot: -0.15 },
     ];
 
     for (const p of props) {
-      const tex = p.type === 'gravestone' ? graveTex : grassTex;
+      const tex = p.type === 'pillar' ? pillarTex : p.type === 'gravestone' ? graveTex : grassTex;
       const w = p.h * 0.8;
       const geo = new THREE.PlaneGeometry(w, p.h);
       geo.translate(0, p.h * 0.5, 0);
       const mat = new THREE.MeshStandardMaterial({
         map: tex,
-        transparent: true,
+        transparent: false,
         alphaTest: 0.45,
         roughness: 0.92,
         side: THREE.DoubleSide,
@@ -326,8 +444,8 @@ export class SceneManager {
   }
 
   _addGoldenEmbers() {
-    const geo = new THREE.PlaneGeometry(0.16, 0.16);
-    for (let i = 0; i < 42; i++) {
+    const geo = new THREE.PlaneGeometry(0.18, 0.18);
+    for (let i = 0; i < 55; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: i % 3 === 0 ? 0xfff3ba : 0xf4bd4b,
         side: THREE.DoubleSide,
@@ -336,9 +454,9 @@ export class SceneManager {
       });
       const mote = new THREE.Mesh(geo, mat);
       mote.position.set(
-        (Math.random() - 0.5) * 28,
-        Math.random() * 13 + 0.5,
-        (Math.random() - 0.5) * 24 - 4
+        (Math.random() - 0.5) * 52,
+        Math.random() * 15 + 0.5,
+        (Math.random() - 0.5) * 52 - 4
       );
       mote.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
       this.scene.add(mote);
@@ -357,47 +475,62 @@ export class SceneManager {
     this.shakeTime = Math.max(this.shakeTime, duration);
   }
 
-  update(dt, elapsed, playerPos, bossPos) {
-    // Animate Erdtree warm golden breathing glow
+  update(dt, elapsed, playerPos, bossPos, isBossPhase) {
     if (this.erdtreeGlow) {
       const pulse = 1 + Math.sin(elapsed * 1.6) * 0.055;
-      this.erdtreeGlow.scale.set(27 * pulse, 25 * pulse, 1);
+      this.erdtreeGlow.scale.set(36 * pulse, 33 * pulse, 1);
       this.erdtreeGlow.material.opacity = 0.8 + Math.sin(elapsed * 2.1) * 0.09;
     }
     if (this.erdtreeLight) {
-      this.erdtreeLight.intensity = 4.3 + Math.sin(elapsed * 2.2) * 0.65;
+      this.erdtreeLight.intensity = 5.6 + Math.sin(elapsed * 2.2) * 0.75;
     }
     if (this.erdtreeGroup) {
       this.erdtreeGroup.rotation.z = Math.sin(elapsed * 0.6) * 0.008;
     }
+    if (this.portalBeam && this.portalBeam.visible) {
+      this.portalBeam.rotation.y += dt * 1.1;
+      const s = 1 + Math.sin(elapsed * 3.5) * 0.08;
+      this.portalBeam.scale.set(s, 1, s);
+      this.portalRing.scale.set(s, s, 1);
+    }
 
-    // Drift golden Erdtree paper leaves / embers
     for (const e of this.goldenEmbers) {
       e.mesh.position.y -= e.speedY * dt;
       e.mesh.position.x += (Math.sin(elapsed * 1.1 + e.phase) * 0.35 + e.driftX) * dt;
       e.mesh.rotation.y += e.spin * dt;
       e.mesh.rotation.x += e.spin * 0.6 * dt;
       if (e.mesh.position.y < 0.1) {
-        e.mesh.position.y = 12 + Math.random() * 4;
-        e.mesh.position.x = (Math.random() - 0.5) * 26;
-        e.mesh.position.z = (Math.random() - 0.5) * 22 - 4;
+        e.mesh.position.y = 14 + Math.random() * 5;
+        e.mesh.position.x = (Math.random() - 0.5) * 50;
+        e.mesh.position.z = (Math.random() - 0.5) * 50 - 4;
       }
     }
 
-    // Smooth 2.5D tabletop camera tracking midpoint of Player & Boss (biased slightly to player)
-    const focusX = playerPos.x * 0.6 + bossPos.x * 0.4;
-    const focusZ = playerPos.z * 0.58 + bossPos.z * 0.42;
-    const dist = playerPos.distanceTo(bossPos);
-    const zoomOut = Math.max(0, Math.min(4.2, (dist - 6.0) * 0.36));
+    // Dynamic camera framing: adapts smoothly for portrait mobile screens too!
+    const aspect = this.camera.aspect;
+    const portraitZoom = aspect < 0.9 ? (0.9 - aspect) * 9.5 : 0;
 
-    const desiredPos = new THREE.Vector3(
-      focusX * 0.72,
-      6.4 + zoomOut * 0.42,
-      focusZ + 12.6 + zoomOut
-    );
-    const desiredLook = new THREE.Vector3(focusX * 0.82, 1.75, focusZ - 1.2);
+    let desiredPos;
+    let desiredLook;
 
-    const smooth = 1 - Math.exp(-5.2 * dt);
+    if (isBossPhase && bossPos) {
+      const focusX = playerPos.x * 0.58 + bossPos.x * 0.42;
+      const focusZ = playerPos.z * 0.58 + bossPos.z * 0.42;
+      const dist = playerPos.distanceTo(bossPos);
+      const zoomOut = Math.max(0, Math.min(4.8, (dist - 5.8) * 0.38)) + portraitZoom;
+      desiredPos = new THREE.Vector3(focusX * 0.85, 6.7 + zoomOut * 0.42, focusZ + 12.8 + zoomOut);
+      desiredLook = new THREE.Vector3(focusX * 0.9, 1.8, focusZ - 1.4);
+    } else {
+      // Field exploration camera smoothly follows Tarnished across the 4x map
+      desiredPos = new THREE.Vector3(
+        playerPos.x * 0.96,
+        7.8 + portraitZoom * 0.45,
+        playerPos.z + 13.8 + portraitZoom
+      );
+      desiredLook = new THREE.Vector3(playerPos.x, 1.45, playerPos.z - 2.2);
+    }
+
+    const smooth = 1 - Math.exp(-5.4 * dt);
     this.cameraTarget.lerp(desiredPos, smooth);
     this.cameraLookAt.lerp(desiredLook, smooth);
 

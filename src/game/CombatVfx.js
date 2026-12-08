@@ -10,18 +10,16 @@ function createSlashArcTexture(coreColor, edgeColor) {
   ctx.save();
   ctx.translate(128, 128);
 
-  // Outer white paper-cutout crescent edge
   ctx.beginPath();
-  ctx.arc(0, 0, 112, -Math.PI * 0.42, Math.PI * 0.42);
-  ctx.arc(-18, 0, 82, Math.PI * 0.36, -Math.PI * 0.36, true);
+  ctx.arc(0, 0, 112, -Math.PI * 0.44, Math.PI * 0.44);
+  ctx.arc(-18, 0, 82, Math.PI * 0.37, -Math.PI * 0.37, true);
   ctx.closePath();
   ctx.fillStyle = edgeColor;
   ctx.fill();
 
-  // Inner bright slash fill
   ctx.beginPath();
-  ctx.arc(-4, 0, 102, -Math.PI * 0.38, Math.PI * 0.38);
-  ctx.arc(-18, 0, 86, Math.PI * 0.33, -Math.PI * 0.33, true);
+  ctx.arc(-4, 0, 102, -Math.PI * 0.4, Math.PI * 0.4);
+  ctx.arc(-18, 0, 86, Math.PI * 0.34, -Math.PI * 0.34, true);
   ctx.closePath();
   ctx.fillStyle = coreColor;
   ctx.fill();
@@ -37,9 +35,24 @@ export class CombatVfx {
   constructor(scene) {
     this.scene = scene;
     this.effects = [];
+    this.slashCache = new Map();
 
-    this.playerSlashTex = createSlashArcTexture('#fff2cc', '#ffffff');
-    this.bossSlashTex = createSlashArcTexture('#ffbe3d', '#f6f1e4');
+    // Reusable shared geometries — NEVER disposed per particle!
+    this.slashGeo = new THREE.PlaneGeometry(2, 2);
+    this.burstGeo = new THREE.PlaneGeometry(0.22, 0.18);
+    this.ringGeo = new THREE.RingGeometry(0.68, 1.0, 40);
+    this.telegraphGeo = new THREE.RingGeometry(0.92, 1.0, 40);
+    this.healGeo = new THREE.OctahedronGeometry(0.14, 0);
+    this.dustGeo = new THREE.CircleGeometry(0.24, 10);
+    this.glintGeo = new THREE.OctahedronGeometry(0.32, 0);
+  }
+
+  _getSlashTex(coreColor, edgeColor) {
+    const key = `${coreColor}_${edgeColor}`;
+    if (!this.slashCache.has(key)) {
+      this.slashCache.set(key, createSlashArcTexture(coreColor, edgeColor));
+    }
+    return this.slashCache.get(key);
   }
 
   spawnSlash(origin, angleY, options = {}) {
@@ -49,22 +62,24 @@ export class CombatVfx {
       duration = 0.22,
       tiltZ = 0.15,
       height = 1.25,
+      coreColor = isBoss ? '#ffbe3d' : '#fff2cc',
+      edgeColor = '#ffffff',
     } = options;
 
-    const geo = new THREE.PlaneGeometry(radius * 2, radius * 2);
     const mat = new THREE.MeshBasicMaterial({
-      map: isBoss ? this.bossSlashTex : this.playerSlashTex,
+      map: this._getSlashTex(coreColor, edgeColor),
       transparent: true,
       opacity: 0.95,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
 
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(this.slashGeo, mat);
     mesh.position.set(origin.x, height, origin.z);
     mesh.rotation.order = 'YXZ';
     mesh.rotation.x = -Math.PI / 2 + tiltZ;
     mesh.rotation.z = -angleY;
+    mesh.scale.set(radius * 0.82, radius * 0.82, 1);
 
     this.scene.add(mesh);
 
@@ -73,8 +88,8 @@ export class CombatVfx {
       age: 0,
       duration,
       update: (ef, dt, t) => {
-        ef.mesh.rotation.z -= (isBoss ? 5.2 : 7.5) * dt;
-        const s = 0.82 + t * 0.38;
+        ef.mesh.rotation.z -= (isBoss ? 5.4 : 7.8) * dt;
+        const s = radius * (0.82 + t * 0.4);
         ef.mesh.scale.set(s, s, 1);
         ef.mesh.material.opacity = Math.max(0, 1 - Math.pow(t, 1.8));
       },
@@ -82,17 +97,15 @@ export class CombatVfx {
   }
 
   spawnPaperBurst(origin, count = 12, palette = [0xf6f1e4, 0xc79a63, 0xe8b94c], spread = 5.5) {
-    const geo = new THREE.PlaneGeometry(0.22, 0.18);
     for (let i = 0; i < count; i++) {
       const color = palette[i % palette.length];
-      const mat = new THREE.MeshStandardMaterial({
+      const mat = new THREE.MeshBasicMaterial({
         color,
-        roughness: 0.9,
         side: THREE.DoubleSide,
         transparent: true,
         opacity: 1,
       });
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = new THREE.Mesh(this.burstGeo, mat);
       mesh.position.set(
         origin.x + (Math.random() - 0.5) * 0.5,
         origin.y + Math.random() * 0.6,
@@ -114,7 +127,7 @@ export class CombatVfx {
       this.effects.push({
         mesh,
         age: 0,
-        duration: 0.55 + Math.random() * 0.35,
+        duration: 0.52 + Math.random() * 0.32,
         update: (ef, dt, t) => {
           vel.y -= 13.5 * dt;
           ef.mesh.position.addScaledVector(vel, dt);
@@ -132,7 +145,6 @@ export class CombatVfx {
   }
 
   spawnShockwave(origin, maxRadius = 4.6, color = 0xffcf60, duration = 0.42) {
-    const geo = new THREE.RingGeometry(0.65, 1.0, 40);
     const mat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
@@ -140,7 +152,7 @@ export class CombatVfx {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(this.ringGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(origin.x, 0.08, origin.z);
     this.scene.add(mesh);
@@ -158,7 +170,6 @@ export class CombatVfx {
   }
 
   spawnTelegraphRing(origin, radius = 3.6, duration = 0.62) {
-    const geo = new THREE.RingGeometry(radius - 0.16, radius, 40);
     const mat = new THREE.MeshBasicMaterial({
       color: 0xff5a36,
       transparent: true,
@@ -166,7 +177,7 @@ export class CombatVfx {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(this.telegraphGeo, mat);
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.set(origin.x, 0.06, origin.z);
     this.scene.add(mesh);
@@ -176,7 +187,7 @@ export class CombatVfx {
       age: 0,
       duration,
       update: (ef, _dt, t) => {
-        const s = 0.35 + 0.65 * t;
+        const s = radius * (0.35 + 0.65 * t);
         ef.mesh.scale.set(s, s, 1);
         ef.mesh.material.opacity = 0.25 + 0.55 * Math.sin(t * Math.PI);
       },
@@ -184,24 +195,25 @@ export class CombatVfx {
   }
 
   spawnHealAura(origin) {
-    const geo = new THREE.OctahedronGeometry(0.14, 0);
-    for (let i = 0; i < 16; i++) {
+    const ox = origin.x;
+    const oz = origin.z;
+    for (let i = 0; i < 14; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: i % 2 === 0 ? 0xffd76b : 0xff594f,
         transparent: true,
         opacity: 0.95,
       });
-      const mesh = new THREE.Mesh(geo, mat);
-      const angle = (i / 16) * Math.PI * 2;
+      const mesh = new THREE.Mesh(this.healGeo, mat);
+      const angle = (i / 14) * Math.PI * 2;
       const r = 0.55 + Math.random() * 0.55;
-      mesh.position.set(origin.x + Math.cos(angle) * r, 0.25 + Math.random() * 0.4, origin.z + Math.sin(angle) * r);
+      mesh.position.set(ox + Math.cos(angle) * r, 0.25 + Math.random() * 0.4, oz + Math.sin(angle) * r);
       this.scene.add(mesh);
 
       let curAngle = angle;
       this.effects.push({
         mesh,
         age: 0,
-        duration: 0.65 + Math.random() * 0.2,
+        duration: 0.62 + Math.random() * 0.2,
         update: (ef, dt, t) => {
           curAngle += 4.2 * dt;
           ef.mesh.position.x = origin.x + Math.cos(curAngle) * r * (1 - t * 0.4);
@@ -215,7 +227,6 @@ export class CombatVfx {
   }
 
   spawnDustPuff(origin, count = 5) {
-    const geo = new THREE.CircleGeometry(0.24, 10);
     for (let i = 0; i < count; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: 0xf4ecdc,
@@ -224,7 +235,7 @@ export class CombatVfx {
         side: THREE.DoubleSide,
         depthWrite: false,
       });
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = new THREE.Mesh(this.dustGeo, mat);
       mesh.position.set(
         origin.x + (Math.random() - 0.5) * 0.6,
         0.2 + Math.random() * 0.25,
@@ -249,14 +260,13 @@ export class CombatVfx {
     }
   }
 
-  spawnGlint(origin) {
-    const geo = new THREE.OctahedronGeometry(0.32, 0);
+  spawnGlint(origin, color = 0xffe482) {
     const mat = new THREE.MeshBasicMaterial({
-      color: 0xffe482,
+      color,
       transparent: true,
       opacity: 0.95,
     });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(this.glintGeo, mat);
     mesh.position.copy(origin);
     this.scene.add(mesh);
     this.effects.push({
@@ -280,7 +290,7 @@ export class CombatVfx {
       ef.update(ef, dt, t);
       if (ef.age >= ef.duration) {
         this.scene.remove(ef.mesh);
-        ef.mesh.geometry.dispose();
+        // Only dispose per-effect material; shared geometries live for the app lifetime!
         ef.mesh.material.dispose();
         this.effects.splice(i, 1);
       }

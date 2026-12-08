@@ -400,6 +400,134 @@ export async function processCardboardSprite(url, options = {}) {
 }
 
 /**
+ * Takes an already-transparent HTML5 Canvas illustration and applies the exact same
+ * Euclidean Distance Transform white die-cut paper cutout border + kraft edge rim.
+ */
+export function applyDieCutBorderToCanvas(srcCanvas, options = {}) {
+  const {
+    borderRatio = 0.028,
+    paperColor = [248, 244, 234],
+    edgeRimColor = [212, 196, 168],
+  } = options;
+
+  const sw = srcCanvas.width;
+  const sh = srcCanvas.height;
+  const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  const data = srcCtx.getImageData(0, 0, sw, sh).data;
+
+  const fgMask = new Uint8Array(sw * sh);
+  let minX = sw, minY = sh, maxX = 0, maxY = 0;
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      const i = y * sw + x;
+      if (data[i * 4 + 3] > 28) {
+        fgMask[i] = 1;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX <= minX || maxY <= minY) {
+    minX = 0; minY = 0; maxX = sw - 1; maxY = sh - 1;
+  }
+
+  const cropW = maxX - minX + 1;
+  const cropH = maxY - minY + 1;
+  const borderPx = Math.max(9, Math.round(Math.max(cropW, cropH) * borderRatio));
+  const pad = borderPx + 6;
+  const outW = cropW + pad * 2;
+  const outH = cropH + pad * 2;
+
+  const paddedMask = new Uint8Array(outW * outH);
+  for (let y = 0; y < cropH; y++) {
+    for (let x = 0; x < cropW; x++) {
+      paddedMask[(y + pad) * outW + (x + pad)] = fgMask[(minY + y) * sw + (minX + x)];
+    }
+  }
+
+  const distOut = computeDistanceField(paddedMask, outW, outH);
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const outCtx = outCanvas.getContext('2d');
+  const outImg = outCtx.createImageData(outW, outH);
+  const out = outImg.data;
+
+  const rimStart = borderPx - 2.2;
+  const aaOuter = borderPx + 0.8;
+
+  for (let y = 0; y < outH; y++) {
+    for (let x = 0; x < outW; x++) {
+      const oi = y * outW + x;
+      const op = oi * 4;
+      const d = distOut[oi];
+      if (d > aaOuter) {
+        out[op + 3] = 0;
+        continue;
+      }
+      const grain = ((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1) * 7 - 3.5;
+
+      let r = paperColor[0] + grain;
+      let g = paperColor[1] + grain;
+      let b = paperColor[2] + grain;
+
+      if (d > rimStart) {
+        const rimT = Math.min(1, (d - rimStart) / (borderPx - rimStart + 0.01));
+        r = r * (1 - rimT) + edgeRimColor[0] * rimT;
+        g = g * (1 - rimT) + edgeRimColor[1] * rimT;
+        b = b * (1 - rimT) + edgeRimColor[2] * rimT;
+      }
+
+      if (d < 2.2 && !paddedMask[oi]) {
+        const shade = 1 - (1 - d / 2.2) * 0.07;
+        r *= shade; g *= shade; b *= shade;
+      }
+
+      const sx = minX + (x - pad);
+      const sy = minY + (y - pad);
+      if (sx >= 0 && sx < sw && sy >= 0 && sy < sh) {
+        const sp = (sy * sw + sx) * 4;
+        const sa = data[sp + 3] / 255;
+        if (sa > 0.01) {
+          r = r * (1 - sa) + data[sp] * sa;
+          g = g * (1 - sa) + data[sp + 1] * sa;
+          b = b * (1 - sa) + data[sp + 2] * sa;
+        }
+      }
+
+      const alpha =
+        d <= borderPx - 0.6
+          ? 255
+          : Math.round(255 * Math.max(0, Math.min(1, (aaOuter - d) / (aaOuter - (borderPx - 0.6)))));
+
+      out[op] = Math.max(0, Math.min(255, Math.round(r)));
+      out[op + 1] = Math.max(0, Math.min(255, Math.round(g)));
+      out[op + 2] = Math.max(0, Math.min(255, Math.round(b)));
+      out[op + 3] = alpha;
+    }
+  }
+
+  outCtx.putImageData(outImg, 0, 0);
+
+  const texture = new THREE.CanvasTexture(outCanvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+
+  return {
+    texture,
+    aspect: outW / outH,
+    width: outW,
+    height: outH,
+    canvas: outCanvas,
+  };
+}
+
+/**
  * Builds a physical 2.5D tabletop cardboard standee with:
  * - Front white-bordered cutout face
  * - Back cutout face (for clean 180-degree card flip)
@@ -434,7 +562,7 @@ export function createCardboardStandee(processed, options = {}) {
 
   const frontMat = new THREE.MeshStandardMaterial({
     map: processed.texture,
-    transparent: true,
+    transparent: false,
     alphaTest: 0.45,
     roughness: 0.86,
     metalness: 0.04,
@@ -456,7 +584,7 @@ export function createCardboardStandee(processed, options = {}) {
   const backMat = new THREE.MeshStandardMaterial({
     map: processed.texture,
     color: new THREE.Color(0xf6eedf),
-    transparent: true,
+    transparent: false,
     alphaTest: 0.45,
     roughness: 0.9,
     metalness: 0.03,
@@ -476,7 +604,7 @@ export function createCardboardStandee(processed, options = {}) {
   const coreMat = new THREE.MeshStandardMaterial({
     map: processed.texture,
     color: new THREE.Color(0x6d4c2f),
-    transparent: true,
+    transparent: false,
     alphaTest: 0.45,
     roughness: 0.98,
     metalness: 0.0,
@@ -496,6 +624,9 @@ export function createCardboardStandee(processed, options = {}) {
   }
 
   let baseMesh = null;
+  const disposableGeos = [planeGeo];
+  const disposableMats = [frontMat, backMat, coreMat, depthMat];
+
   if (includeBase) {
     const baseGroup = new THREE.Group();
     const baseGeo = new THREE.CylinderGeometry(baseRadius, baseRadius * 1.05, 0.075, 24);
@@ -524,6 +655,8 @@ export function createCardboardStandee(processed, options = {}) {
 
     group.add(baseGroup);
     baseMesh = baseGroup;
+    disposableGeos.push(baseGeo, slotGeo);
+    disposableMats.push(baseMat, slotMat);
   }
 
   return {
@@ -541,8 +674,19 @@ export function createCardboardStandee(processed, options = {}) {
       backMat.emissiveIntensity = eIntensity * 0.85;
     },
     setOpacity(alpha) {
+      const wantTransparent = alpha < 0.99;
+      if (frontMat.transparent !== wantTransparent) {
+        frontMat.transparent = wantTransparent;
+        backMat.transparent = wantTransparent;
+        frontMat.needsUpdate = true;
+        backMat.needsUpdate = true;
+      }
       frontMat.opacity = alpha;
       backMat.opacity = alpha;
+    },
+    dispose() {
+      for (const g of disposableGeos) g.dispose();
+      for (const m of disposableMats) m.dispose();
     },
   };
 }
